@@ -634,7 +634,7 @@ export const TOPICS: Topic[] = [
         <Steps>
           <Step n={1} title="Click Report in Model history">The main table per operation appears below.</Step>
           <Step n={2} title="Read the main table">
-            <b>RMSE T&amp;D model → RMSE ML</b>: mean error (smaller is better), in kN / kN·m. <b>ML vs T&amp;D model</b>:
+            <b>RMSE T&amp;D model → RMSE ML</b>: mean error (smaller is better), in klbf (hookload) / kft-lbf (torque). <b>ML vs T&amp;D model</b>:
             improvement in percent. <b>ML closer</b>: share of points where ML is closer to actual than the T&amp;D model.{" "}
             <b>Within tolerance</b>: share of points with |error| &lt; 8 klbf (hookload) or &lt; 0.8 kft-lbf (torque), the
             client's acceptance criterion; tab <Ui>Prediction backtest</Ui> shows it for 300 / 600 / 1,000 ft ahead.

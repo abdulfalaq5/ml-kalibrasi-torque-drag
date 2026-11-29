@@ -5,13 +5,27 @@ import { api, BlindSet, DatasetItem, fmt, fmtDate, GroupRow, MODEL_STATUS_LABEL,
 import PlotlyChart from "../components/PlotlyChart";
 import { COLOR } from "../components/chartTheme";
 
+/* Metrics from the API are SI (kN, kN·m, m); shown in field units like the Excel/PDF report (REPORT_UNITS). */
+const KN_TO_KLBF = 1 / 4.4482216152605;
+const KNM_TO_KFTLBF = 1 / 1.3558179483314;
+const M_TO_FT = 1 / 0.3048;
 const UNIT: Record<Op, string> = {
-  pick_up: "kN",
-  slack_off: "kN",
-  rotating_weight: "kN",
-  torque_off_bottom: "kN·m",
-  torque_on_bottom: "kN·m",
+  pick_up: "klbf",
+  slack_off: "klbf",
+  rotating_weight: "klbf",
+  torque_off_bottom: "kft-lbf",
+  torque_on_bottom: "kft-lbf",
 };
+const FACTOR: Record<Op, number> = {
+  pick_up: KN_TO_KLBF,
+  slack_off: KN_TO_KLBF,
+  rotating_weight: KN_TO_KLBF,
+  torque_off_bottom: KNM_TO_KFTLBF,
+  torque_on_bottom: KNM_TO_KFTLBF,
+};
+/** SI value of operation `op` -> field unit; null stays null. */
+const cv = (op: Op, v: number | null | undefined): number | null => (v == null ? null : v * FACTOR[op]);
+const ft = (m: number | null | undefined): number | null => (m == null ? null : m * M_TO_FT);
 const ALGO_NAME: Record<string, string> = { ridge: "Ridge", xgboost: "XGBoost", random: "Random Forest", svr: "SVR", mlp: "MLP" };
 const GROUP_LABEL: Record<string, string> = {
   base: "Base features",
@@ -36,7 +50,7 @@ function Improvement({ wp, ml }: { wp: number | null; ml: number | null }) {
 
 const pct = (v: number | null | undefined) => (v == null ? "–" : `${Math.round(v * 100)}%`);
 
-function GroupTable({ rows, cols }: { rows: GroupRow[]; cols: ("section" | "well_type")[] }) {
+function GroupTable({ op, rows, cols }: { op: Op; rows: GroupRow[]; cols: ("section" | "well_type")[] }) {
   return (
     <table>
       <thead>
@@ -45,8 +59,8 @@ function GroupTable({ rows, cols }: { rows: GroupRow[]; cols: ("section" | "well
           {cols.includes("well_type") && <th>Type</th>}
           <th className="num">Wells</th>
           <th className="num">Points</th>
-          <th className="num">RMSE T&amp;D Model</th>
-          <th className="num">RMSE ML</th>
+          <th className="num">RMSE T&amp;D Model ({UNIT[op]})</th>
+          <th className="num">RMSE ML ({UNIT[op]})</th>
           <th className="num">MAPE T&amp;D Model</th>
           <th className="num">MAPE ML</th>
           <th className="num">ML closer</th>
@@ -60,8 +74,8 @@ function GroupTable({ rows, cols }: { rows: GroupRow[]; cols: ("section" | "well
             {cols.includes("well_type") && <td>{g.well_type}</td>}
             <td className="num">{g.n_wells}</td>
             <td className="num">{g.ml.n}</td>
-            <td className="num">{fmt(g.wellplan.rmse)}</td>
-            <td className="num">{fmt(g.ml.rmse)}</td>
+            <td className="num">{fmt(cv(op, g.wellplan.rmse))}</td>
+            <td className="num">{fmt(cv(op, g.ml.rmse))}</td>
             <td className="num">{fmt(g.wellplan.mape, 1)}%</td>
             <td className="num">{fmt(g.ml.mape, 1)}%</td>
             <td className="num">{pct((g as GroupRow & { ml_better_frac?: number }).ml_better_frac)}</td>
@@ -137,7 +151,7 @@ function ModelDetail({ id }: { id: number }) {
       <p className="muted small">
         Dataset v{m.dataset?.version} (hash {m.dataset?.hash?.slice(0, 12)}) · {m.dataset?.wells_train} training wells,{" "}
         {m.dataset?.rows_train} points · {m.dataset?.wells_blind} blind test wells set aside. Cross-validation grouped by well
-        (GroupKFold 5): a well being scored is never in that fold's training data. RMSE in SI. Mean RMSE ML/T&amp;D Model ratio:{" "}
+        (GroupKFold 5): a well being scored is never in that fold's training data. RMSE in field units (klbf hookload, kft-lbf torque). Mean RMSE ML/T&amp;D Model ratio:{" "}
         <b>{fmt(m.skill, 3)}</b> (&lt; 1 = ML is better). <b>Inside P10–P90 band</b>: share of actual readings inside
         the ML uncertainty band; the target is 80% (exactly 80% on cross-validation by construction, the blind-test
         value shows how well it holds on unseen wells).
@@ -178,10 +192,10 @@ function ModelDetail({ id }: { id: number }) {
                   <td className="small">{d.chosen_label ?? d.chosen}</td>
                   <td className="num">{d.overall.n_wells}</td>
                   <td className="num">
-                    {fmt(d.overall.wellplan.rmse)} {UNIT[o]}
+                    {fmt(cv(o, d.overall.wellplan.rmse))} {UNIT[o]}
                   </td>
                   <td className="num">
-                    {fmt(d.overall.ml.rmse)} {UNIT[o]}
+                    {fmt(cv(o, d.overall.ml.rmse))} {UNIT[o]}
                   </td>
                   <td>
                     <Improvement wp={d.overall.wellplan.rmse} ml={d.overall.ml.rmse} />
@@ -191,7 +205,7 @@ function ModelDetail({ id }: { id: number }) {
                   <td className="num nowrap">
                     {pct(d.overall.within?.wellplan)} → <b>{pct(d.overall.within?.ml)}</b>
                   </td>
-                  <td className="num">{b ? `${fmt(b.wellplan.rmse)} → ${fmt(b.ml.rmse)}` : "–"}</td>
+                  <td className="num">{b ? `${fmt(cv(o, b.wellplan.rmse))} → ${fmt(cv(o, b.ml.rmse))}` : "–"}</td>
                   <td className="num nowrap">{b?.within ? `${pct(b.within.wellplan)} → ${pct(b.within.ml)}` : "–"}</td>
                   <td className="num nowrap">
                     {pct(d.overall.band_coverage)} / <b>{pct(b?.band_coverage)}</b>
@@ -289,29 +303,29 @@ function ModelDetail({ id }: { id: number }) {
       </div>
       {om && (
         <div className="table-wrap" style={{ marginTop: 8 }}>
-          {view === "by_section_type" && <GroupTable rows={om.by_section_type} cols={["section", "well_type"]} />}
-          {view === "by_section" && <GroupTable rows={om.by_section} cols={["section"]} />}
-          {view === "by_type" && <GroupTable rows={om.by_type} cols={["well_type"]} />}
+          {view === "by_section_type" && <GroupTable op={op} rows={om.by_section_type} cols={["section", "well_type"]} />}
+          {view === "by_section" && <GroupTable op={op} rows={om.by_section} cols={["section"]} />}
+          {view === "by_type" && <GroupTable op={op} rows={om.by_type} cols={["well_type"]} />}
           {view === "by_depth" && (
             <table>
               <thead>
                 <tr>
-                  <th className="num">From (m)</th>
-                  <th className="num">To (m)</th>
+                  <th className="num">From (ft)</th>
+                  <th className="num">To (ft)</th>
                   <th className="num">Points</th>
-                  <th className="num">RMSE T&amp;D Model</th>
-                  <th className="num">RMSE ML</th>
+                  <th className="num">RMSE T&amp;D Model ({UNIT[op]})</th>
+                  <th className="num">RMSE ML ({UNIT[op]})</th>
                   <th className="num">ML closer</th>
                 </tr>
               </thead>
               <tbody>
                 {(om.by_depth ?? []).map((g, i) => (
                   <tr key={i}>
-                    <td className="num">{fmt(g.depth_from_m, 0)}</td>
-                    <td className="num">{fmt(g.depth_to_m, 0)}</td>
+                    <td className="num">{fmt(ft(g.depth_from_m), 0)}</td>
+                    <td className="num">{fmt(ft(g.depth_to_m), 0)}</td>
                     <td className="num">{g.ml.n}</td>
-                    <td className="num">{fmt(g.wellplan.rmse)}</td>
-                    <td className="num">{fmt(g.ml.rmse)}</td>
+                    <td className="num">{fmt(cv(op, g.wellplan.rmse))}</td>
+                    <td className="num">{fmt(cv(op, g.ml.rmse))}</td>
                     <td className="num">{pct(g.ml_better_frac)}</td>
                   </tr>
                 ))}
@@ -326,8 +340,8 @@ function ModelDetail({ id }: { id: number }) {
                   <th>Section</th>
                   <th>Type</th>
                   <th className="num">Points</th>
-                  <th className="num">RMSE T&amp;D Model</th>
-                  <th className="num">RMSE ML</th>
+                  <th className="num">RMSE T&amp;D Model ({UNIT[op]})</th>
+                  <th className="num">RMSE ML ({UNIT[op]})</th>
                   <th>ML vs T&amp;D Model</th>
                 </tr>
               </thead>
@@ -338,8 +352,8 @@ function ModelDetail({ id }: { id: number }) {
                     <td>{w.section}"</td>
                     <td>{w.well_type}</td>
                     <td className="num">{w.ml.n}</td>
-                    <td className="num">{fmt(w.wellplan.rmse)}</td>
-                    <td className="num">{fmt(w.ml.rmse)}</td>
+                    <td className="num">{fmt(cv(op, w.wellplan.rmse))}</td>
+                    <td className="num">{fmt(cv(op, w.ml.rmse))}</td>
                     <td>
                       <Improvement wp={w.wellplan.rmse} ml={w.ml.rmse} />
                     </td>
@@ -354,10 +368,10 @@ function ModelDetail({ id }: { id: number }) {
                 <tr>
                   <th>Well</th>
                   <th>Section</th>
-                  <th className="num">Depth (m)</th>
-                  <th className="num">Actual</th>
-                  <th className="num">T&amp;D Model</th>
-                  <th className="num">ML</th>
+                  <th className="num">Depth (ft)</th>
+                  <th className="num">Actual ({UNIT[op]})</th>
+                  <th className="num">T&amp;D Model ({UNIT[op]})</th>
+                  <th className="num">ML ({UNIT[op]})</th>
                 </tr>
               </thead>
               <tbody>
@@ -365,10 +379,10 @@ function ModelDetail({ id }: { id: number }) {
                   <tr key={i}>
                     <td>{p.well_name}</td>
                     <td>{p.section}"</td>
-                    <td className="num">{fmt(p.depth_m, 0)}</td>
-                    <td className="num">{fmt(p.actual)}</td>
-                    <td className="num">{fmt(p.wellplan)}</td>
-                    <td className="num">{fmt(p.ml)}</td>
+                    <td className="num">{fmt(ft(p.depth_m), 0)}</td>
+                    <td className="num">{fmt(cv(op, p.actual))}</td>
+                    <td className="num">{fmt(cv(op, p.wellplan))}</td>
+                    <td className="num">{fmt(cv(op, p.ml))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -383,7 +397,7 @@ function ModelDetail({ id }: { id: number }) {
                     type: "bar",
                     orientation: "h",
                     y: Object.keys(om.algo_best ?? {}).map((k) => ALGO_NAME[k] ?? k),
-                    x: Object.values(om.algo_best ?? {}).map((v) => v.rmse ?? 0),
+                    x: Object.values(om.algo_best ?? {}).map((v) => cv(op, v.rmse) ?? 0),
                     marker: { color: COLOR.ml },
                     name: "RMSE ML",
                     hovertemplate: "%{y}: %{x:.2f}<extra></extra>",
@@ -393,8 +407,8 @@ function ModelDetail({ id }: { id: number }) {
                   shapes: [
                     {
                       type: "line",
-                      x0: om.overall.wellplan.rmse ?? 0,
-                      x1: om.overall.wellplan.rmse ?? 0,
+                      x0: cv(op, om.overall.wellplan.rmse) ?? 0,
+                      x1: cv(op, om.overall.wellplan.rmse) ?? 0,
                       yref: "paper",
                       y0: 0,
                       y1: 1,
@@ -403,7 +417,7 @@ function ModelDetail({ id }: { id: number }) {
                   ],
                   annotations: [
                     {
-                      x: om.overall.wellplan.rmse ?? 0,
+                      x: cv(op, om.overall.wellplan.rmse) ?? 0,
                       yref: "paper",
                       y: 1.08,
                       text: "T&D Model",
@@ -419,7 +433,7 @@ function ModelDetail({ id }: { id: number }) {
                 <thead>
                   <tr>
                     <th>Candidate</th>
-                    <th className="num">RMSE</th>
+                    <th className="num">RMSE ({UNIT[op]})</th>
                     <th className="num">MAPE</th>
                     <th className="num">R²</th>
                     <th></th>
@@ -431,7 +445,7 @@ function ModelDetail({ id }: { id: number }) {
                     .map(([k, s]) => (
                       <tr key={k} className={k === om.chosen ? "row-sel" : ""}>
                         <td>{k}</td>
-                        <td className="num">{fmt(s.rmse)}</td>
+                        <td className="num">{fmt(cv(op, s.rmse))}</td>
                         <td className="num">{fmt(s.mape, 1)}%</td>
                         <td className="num">{fmt(s.r2)}</td>
                         <td>{k === om.chosen ? "selected" : ""}</td>
@@ -447,8 +461,8 @@ function ModelDetail({ id }: { id: number }) {
                 <tr>
                   <th>Section | type</th>
                   <th className="num">Wells</th>
-                  <th className="num">RMSE single model</th>
-                  <th className="num">RMSE combination model</th>
+                  <th className="num">RMSE single model ({UNIT[op]})</th>
+                  <th className="num">RMSE combination model ({UNIT[op]})</th>
                   <th>Used</th>
                 </tr>
               </thead>
@@ -457,8 +471,8 @@ function ModelDetail({ id }: { id: number }) {
                   <tr key={s.combo}>
                     <td>{s.combo.replace("|", '" · ')}</td>
                     <td className="num">{s.n_wells}</td>
-                    <td className="num">{fmt(s.rmse_single)}</td>
-                    <td className="num">{fmt(s.rmse_combo)}</td>
+                    <td className="num">{fmt(cv(op, s.rmse_single))}</td>
+                    <td className="num">{fmt(cv(op, s.rmse_combo))}</td>
                     <td>{s.used}</td>
                   </tr>
                 ))}
@@ -473,7 +487,7 @@ function ModelDetail({ id }: { id: number }) {
                     type: "scatter",
                     mode: "lines+markers",
                     x: (om.learning_curve ?? []).map((p) => p.label),
-                    y: (om.learning_curve ?? []).map((p) => p.rmse_ml),
+                    y: (om.learning_curve ?? []).map((p) => cv(op, p.rmse_ml)),
                     name: "ML",
                     line: { color: COLOR.ml, width: 2 },
                     marker: { size: 8 },
@@ -482,7 +496,7 @@ function ModelDetail({ id }: { id: number }) {
                     type: "scatter",
                     mode: "lines",
                     x: (om.learning_curve ?? []).map((p) => p.label),
-                    y: (om.learning_curve ?? []).map((p) => p.rmse_wp),
+                    y: (om.learning_curve ?? []).map((p) => cv(op, p.rmse_wp)),
                     name: "T&D Model",
                     line: { color: COLOR.wellplan, dash: "dash", width: 2 },
                   },
@@ -543,12 +557,12 @@ function ModelDetail({ id }: { id: number }) {
                     type: "bar",
                     orientation: "h",
                     y: om.explain.features.slice(0, 10).map((f) => f.feature).reverse(),
-                    x: om.explain.features.slice(0, 10).map((f) => f.importance).reverse(),
+                    x: om.explain.features.slice(0, 10).map((f) => cv(op, f.importance)).reverse(),
                     marker: { color: COLOR.wellplan },
                     hovertemplate: "%{y}: %{x:.3f}<extra></extra>",
                   },
                 ]}
-                layout={{ height: 320, margin: { l: 140, r: 20, t: 20, b: 45 }, xaxis: { title: { text: om.explain.method } } }}
+                layout={{ height: 320, margin: { l: 140, r: 20, t: 20, b: 45 }, xaxis: { title: { text: `${om.explain.method} (${UNIT[op]})` } } }}
               />
               <div className={`alert ${om.explain.physics_ok ? "" : "warn"}`}>{om.explain.note}</div>
             </>
