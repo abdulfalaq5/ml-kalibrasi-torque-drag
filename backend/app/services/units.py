@@ -6,6 +6,7 @@ Satuan baku internal (SI):
   torsi      -> kN.m
   sudut      -> deg
   dogleg     -> deg/30m
+  tegangan   -> MPa     (stress string WellPlan)
 Satuan asli selalu disimpan di samping nilai baku.
 """
 
@@ -14,6 +15,7 @@ import re
 FT_TO_M = 0.3048
 LBF_TO_KN = 4.4482216152605e-3
 FTLBF_TO_KNM = 1.3558179483314e-3
+PSI_TO_MPA = 6.894757293168e-3
 
 # satuan (dinormalisasi) -> (dimensi, faktor ke SI)
 _UNITS: dict[str, tuple[str, float]] = {
@@ -34,6 +36,10 @@ _UNITS: dict[str, tuple[str, float]] = {
     "in": ("diameter", 1.0),  # diameter lubang dibiarkan dalam inci (konvensi industri)
     "ppg": ("density", 1.0),  # berat lumpur dibiarkan dalam ppg (lbm/gal)
     "lbm/ft": ("linweight", 1.0),
+    "psi": ("stress", PSI_TO_MPA),
+    "ksi": ("stress", 1000 * PSI_TO_MPA),
+    "mpa": ("stress", 1.0),
+    "kpa": ("stress", 1e-3),
 }
 
 _ALIASES = {
@@ -91,6 +97,9 @@ _ALIASES = {
     "lb/gal": "ppg",
     "lbm/ft": "lbm/ft",
     "ft": "ft",
+    "lbf/in2": "psi",
+    "lbf/in^2": "psi",
+    "psig": "psi",
 }
 
 UNIT_PATTERN = re.compile(r"[\(\[]\s*([^\)\]]+?)\s*[\)\]]")
@@ -134,8 +143,14 @@ def is_known(unit: str | None) -> bool:
 
 # Satuan tampilan per sistem satuan untuk dashboard dan ekspor
 DISPLAY_UNITS = {
-    "imperial": {"length": "ft", "force": "klbf", "torque": "ft-lbf"},
-    "si": {"length": "m", "force": "kn", "torque": "kn-m"},
+    "imperial": {
+        "length": "ft",
+        "force": "klbf",
+        "torque": "ft-lbf",
+        "stress": "psi",
+        "dogleg": "deg/100ft",
+    },
+    "si": {"length": "m", "force": "kn", "torque": "kn-m", "stress": "mpa", "dogleg": "deg/30m"},
 }
 UNIT_LABELS = {
     "ft": "ft",
@@ -144,6 +159,10 @@ UNIT_LABELS = {
     "kn": "kN",
     "ft-lbf": "ft-lbf",
     "kn-m": "kN·m",
+    "psi": "psi",
+    "mpa": "MPa",
+    "deg/100ft": "°/100ft",
+    "deg/30m": "°/30m",
 }
 
 

@@ -19,6 +19,16 @@ from app.services.operations import OP_DIMENSION, OP_LABELS
 
 # warna sama dengan dashboard (web/src/components/chartTheme.ts)
 COLORS = {"ml": "#eb6834", "actual": "#0e9f6e", "limit": "#e34948", "forecast": "#4a3aa7"}
+# String mechanics (K-57); sama dengan web/src/components/chartTheme.ts MECH_COLOR
+MECH_COLORS = {
+    "inc": "#1f5fbf",
+    "dls": "#b86e00",
+    "rotary": "#1f5fbf",
+    "slide": "#0e7a4f",
+    "buckled": "#e34948",
+    "moment": "#a83f1c",
+    "stress": "#52514e",
+}
 MARKER_EDGE = "#0b2e22"  # tepi gelap agar simbol titik aktual kontras
 # satu warna tetap per nilai OHFF di semua grafik (ramp biru ordinal, tervalidasi)
 OHFF_COLORS = {0.1: "#86b6ef", 0.2: "#5598e7", 0.3: "#2a78d6", 0.4: "#1c5cab", 0.5: "#104281"}

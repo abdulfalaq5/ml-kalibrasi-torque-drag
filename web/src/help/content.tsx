@@ -381,13 +381,16 @@ export const TOPICS: Topic[] = [
             ["Black dashed horizontal line (on hover)", "Guide line at the mouse depth in all panels; the bar below the charts lists every value at that depth (WP = T&D model, ML, Act = actual)."],
           ]}
         />
-        <h3>The three panels</h3>
+        <h3>The panels</h3>
         <Table
           head={["Panel", "How to read it"]}
           rows={[
             ["Hookload", "Left group = SO (slack off, lightest), middle = ROT (one line), right = PU (pick up, heaviest). Normal order left to right: SO ≤ ROT ≤ PU."],
             ["Torque", "Left group = Torque Off Bottom (rotating above the bottom), right group = Torque On Bottom (drilling)."],
             ["Difference (Δ)", "A − B for one operation. Black vertical line = 0 = exactly equal. Blue dots = T&D model − actual, orange diamonds = ML − actual, purple line = ML − T&D model. Right (+) = A is higher, left (−) = A is lower. Closer to the black line = more accurate."],
+            ["Inclination & dog-leg severity", "Well path from the WellPlan survey. Blue line = inclination (bottom axis, deg), amber dashed = dog-leg severity (top axis). Drag and torque usually rise where the dog-leg is high or the hole is steep."],
+            ["Buckling margin", "WellPlan buckling check while drilling. Blue = rotary, green = slide; solid = sinusoidal, dashed = helical margin. Below 0 (left of the black line) or a red × = WellPlan reports buckling at that bit depth."],
+            ["Bending moment along the string", "Bending moment of every component (bit at the bottom, surface at the top) for the single bit depth of the WellPlan backreaming case (dotted line). Calculated from the WellPlan bending stress and the OD/ID in the BHA table (M = σ × I / c). Grey dotted = bending stress (top axis). Hover shows the component."],
           ]}
         />
         <h3>Tables</h3>
@@ -732,7 +735,12 @@ export const TOPICS: Topic[] = [
             <Ui>Same depth in all panels when zooming</Ui> the panels follow each other. Hover: a guide line appears in all
             panels and the values show in the bar below.
           </Step>
-          <Step n={7} title="Flag intervals">
+          <Step n={7} title="String mechanics panels">
+            Below the Difference panel (WellPlan files only): inclination &amp; dog-leg, buckling margin and bending moment,
+            on the same depth axis. Untick <Ui>String mechanics panels</Ui> to hide them. They show the WellPlan output as
+            modelled; they are not calibrated by ML.
+          </Step>
+          <Step n={8} title="Flag intervals">
             Choose the series and the |Δ| threshold in <Ui>Flag intervals</Ui>; intervals above the threshold are shaded yellow
             and listed below the charts with the 5 largest differences.
           </Step>
@@ -825,10 +833,10 @@ export const TOPICS: Topic[] = [
       <>
         <Steps>
           <Step n={1} title="Dashboard → Export Excel">
-            Sheets as the client's "OUTPUT … Multiple T&D Road Map" file: <b>Summary Outputs</b> (Actual vs Machine Learning table, drag/torque performance metrics and parity charts in klbf / Kft.lbf), <b>Tripping Load Analysis - Graph</b> (modelled hookloads per OHFF, actual hookloads, tripping data, ML prediction + chart), <b>Torque Analysis Off Btm</b> and <b>On Bottom</b> (modelled torque per OHFF, actual torque, ML + chart).
+            Sheets as the client's "OUTPUT … Multiple T&D Road Map" file: <b>Summary Outputs</b> (Actual vs Machine Learning table, drag/torque performance metrics and parity charts in klbf / Kft.lbf), <b>Tripping Load Analysis - Graph</b> (modelled hookloads per OHFF, actual hookloads, tripping data, ML prediction + chart), <b>Torque Analysis Off Btm</b> and <b>On Bottom</b> (modelled torque per OHFF, actual torque, ML + chart), and for WellPlan files <b>String Mechanics</b> (survey, buckling margin, bending moment and stress along the string + charts).
           </Step>
           <Step n={2} title="Dashboard → PDF">
-            Summary: data quality, model & dataset versions, metrics, operating limits, six chart panels.
+            Summary: data quality, model & dataset versions, metrics, operating limits, six chart panels, and a string mechanics page (inclination, dog-leg, buckling, bending moment) for WellPlan files.
           </Step>
           <Step n={3} title="Dashboard → ⬇ Prediction (.xlsx)">Prediction N ft ahead with cause and effect.</Step>
           <Step n={4} title="Models → Report (.xlsx) / PDF summary">Model accuracy report for the client.</Step>

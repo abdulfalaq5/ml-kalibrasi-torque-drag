@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type * as Plotly from "plotly.js";
 import PlotlyChart from "./PlotlyChart";
-import { Forecast, Op, OP_LABEL, Profile, SERIES_PREFIX } from "../api";
-import { COLOR, DIFF_COLOR, DIFF_KEYS, DIFF_LABEL, DiffKey, OP_COLOR, opWpColor, SYMBOL } from "./chartTheme";
+import { Forecast, Mechanics, Op, OP_LABEL, Profile, SERIES_PREFIX } from "../api";
+import { COLOR, DIFF_COLOR, DIFF_KEYS, DIFF_LABEL, DiffKey, MECH_COLOR, OP_COLOR, opWpColor, SYMBOL } from "./chartTheme";
 
 export const HOOKLOAD_OPS: Op[] = ["pick_up", "slack_off", "rotating_weight"];
 export const TORQUE_OPS: Op[] = ["torque_off_bottom", "torque_on_bottom"];
@@ -117,7 +117,120 @@ function yRangeFromRelayout(e: Plotly.PlotRelayoutEvent): [number, number] | nul
   return undefined;
 }
 
-type PanelKey = "hookload" | "torque" | "diff";
+type PanelKey = "hookload" | "torque" | "diff" | "survey" | "buckling" | "bending";
+type Ranges = Record<PanelKey, [number, number] | null>;
+const NO_RANGES: Ranges = { hookload: null, torque: null, diff: null, survey: null, buckling: null, bending: null };
+
+/** String mechanics traces (K-57). Secondary values (DLS, bending stress) use the top axis x2. */
+function mechanicsTraces(m: Mechanics | undefined): Record<"survey" | "buckling" | "bending", Plotly.Data[]> {
+  const out = { survey: [] as Plotly.Data[], buckling: [] as Plotly.Data[], bending: [] as Plotly.Data[] };
+  if (!m?.available) return out;
+  const u = m.units;
+  if (m.survey.depth.length) {
+    out.survey.push(
+      {
+        type: "scatter",
+        mode: "lines",
+        x: m.survey.inc,
+        y: m.survey.depth,
+        name: "Inclination (deg)",
+        line: { color: MECH_COLOR.inc, width: 2.5 },
+        hovertemplate: "%{x:.1f}°<extra>Inclination</extra>",
+      },
+      {
+        type: "scatter",
+        mode: "lines",
+        x: m.survey.dls,
+        y: m.survey.depth,
+        xaxis: "x2",
+        name: `DLS (${u.dls}, top axis)`,
+        line: { color: MECH_COLOR.dls, width: 1.5, dash: "dash" },
+        hovertemplate: `%{x:.2f} ${u.dls}<extra>Dog-leg severity</extra>`,
+      },
+    );
+  }
+  for (const mode of ["rotary", "slide"] as const) {
+    const b = m.buckling[mode];
+    if (!b) continue;
+    const col = MECH_COLOR[mode];
+    const label = mode === "rotary" ? "Rotary" : "Slide";
+    const grp = { legendgroup: mode, legendgrouptitle: { text: `${label} drilling`, font: { color: col, size: 12 } } };
+    out.buckling.push(
+      {
+        type: "scatter",
+        mode: "lines",
+        x: b.sin_margin,
+        y: b.depth,
+        name: "Sinusoidal margin",
+        ...grp,
+        line: { color: col, width: 2.5 },
+        hovertemplate: `%{x:,.1f} ${u.force}<extra>${label} sinusoidal margin</extra>`,
+      },
+      {
+        type: "scatter",
+        mode: "lines",
+        x: b.hel_margin,
+        y: b.depth,
+        name: "Helical margin",
+        ...grp,
+        line: { color: col, width: 1.5, dash: "dash" },
+        hovertemplate: `%{x:,.1f} ${u.force}<extra>${label} helical margin</extra>`,
+      },
+    );
+    const yes = b.depth.filter((_, i) => b.buckled[i]);
+    if (yes.length) {
+      out.buckling.push({
+        type: "scatter",
+        mode: "markers",
+        x: yes.map(() => 0),
+        y: yes,
+        name: "Buckled (WellPlan: YES)",
+        ...grp,
+        marker: { symbol: "x", size: 9, color: MECH_COLOR.buckled },
+        hovertemplate: `${label}: buckled<extra></extra>`,
+      });
+    }
+  }
+  const st = m.stress;
+  if (st && st.depth.length) {
+    out.bending.push(
+      {
+        type: "scatter",
+        mode: "lines",
+        x: st.bending_moment,
+        y: st.depth,
+        customdata: st.component,
+        name: `Bending moment (${u.moment})`,
+        line: { color: MECH_COLOR.moment, width: 2.5 },
+        hovertemplate: `%{x:,.0f} ${u.moment}<extra>Bending moment · %{customdata}</extra>`,
+      },
+      {
+        type: "scatter",
+        mode: "lines",
+        x: st.bending_stress,
+        y: st.depth,
+        xaxis: "x2",
+        name: `Bending stress (${u.stress}, top axis)`,
+        line: { color: MECH_COLOR.stress, width: 1.2, dash: "dot" },
+        hovertemplate: `%{x:,.0f} ${u.stress}<extra>Bending stress</extra>`,
+      },
+    );
+  }
+  return out;
+}
+
+function interpNull(depth: number[], value: (number | null)[], at: number): number | null {
+  const d: number[] = [];
+  const v: number[] = [];
+  depth.forEach((x, i) => {
+    const y = value[i];
+    if (y != null) {
+      d.push(x);
+      v.push(y);
+    }
+  });
+  return interpAt(d, v, at);
+}
 
 export default function ThreeProfileChart({
   profile,
@@ -135,11 +248,8 @@ export default function ThreeProfileChart({
   // Shared depth range (null = automatic) + revision to reset the X zoom
   const [yRange, setYRange] = useState<[number, number] | null>(null);
   const [syncDepth, setSyncDepth] = useState(true);
-  const [panelY, setPanelY] = useState<Record<PanelKey, [number, number] | null>>({
-    hookload: null,
-    torque: null,
-    diff: null,
-  });
+  const [panelY, setPanelY] = useState<Ranges>(NO_RANGES);
+  const [showMech, setShowMech] = useState(true);
   const [zoomRev, setZoomRev] = useState(0);
   const raf = useRef<number | null>(null);
   const du = profile.depth_unit;
@@ -162,7 +272,7 @@ export default function ThreeProfileChart({
   useEffect(() => {
     if (fcWindow) {
       setYRange(fcWindow);
-      setPanelY({ hookload: null, torque: null, diff: null });
+      setPanelY(NO_RANGES);
       setFcZoom(true);
     } else {
       setYRange(null);
@@ -174,7 +284,7 @@ export default function ThreeProfileChart({
   // Reset zoom when the well / unit system changes
   useEffect(() => {
     setYRange(null);
-    setPanelY({ hookload: null, torque: null, diff: null });
+    setPanelY(NO_RANGES);
     setZoomRev((r) => r + 1);
   }, [profile.well.id, profile.unit_system]);
 
@@ -360,6 +470,7 @@ export default function ThreeProfileChart({
       hookload: profileTraces(HOOKLOAD_OPS),
       torque: profileTraces(TORQUE_OPS),
       diff,
+      ...mechanicsTraces(profile.mechanics),
       diffRange: [-m, m] as [number, number],
     };
   }, [profile, options, target, forecast]);
@@ -504,9 +615,31 @@ export default function ThreeProfileChart({
       automargin: true,
     };
     const range = (syncDepth ? yRange : panelY[key]) ?? fullRange;
+    const mu = profile.mechanics?.units;
+    const x2Title = key === "survey" ? `DLS (${mu?.dls})` : key === "bending" ? `Bending stress (${mu?.stress})` : null;
+    const mechShapes: Partial<Plotly.Shape>[] = [];
+    const mechNotes: Partial<Plotly.Annotations>[] = [];
+    if (key === "buckling") {
+      mechShapes.push({ type: "line", xref: "x", yref: "paper", x0: 0, x1: 0, y0: 0, y1: 1, line: { color: COLOR.zero, width: 1.5 } });
+    }
+    const bit = profile.mechanics?.stress?.bit_depth;
+    if (key === "bending" && bit != null) {
+      mechShapes.push({ type: "line", xref: "paper", yref: "y", x0: 0, x1: 1, y0: bit, y1: bit, line: { color: COLOR.guide, width: 1, dash: "dot" } });
+      mechNotes.push({
+        x: 1,
+        xref: "paper",
+        y: bit,
+        yref: "y",
+        xanchor: "right",
+        yanchor: "bottom",
+        showarrow: false,
+        text: `bit depth of this WellPlan case: ${fmtD(bit)} ${du}`,
+        font: { size: 10, color: COLOR.textMuted },
+      });
+    }
     return {
       height: narrow ? 520 : 640,
-      margin: { l: 64, r: 16, t: 12, b: 48 },
+      margin: { l: 64, r: 16, t: x2Title ? 44 : 12, b: 48 },
       paper_bgcolor: COLOR.surface,
       plot_bgcolor: COLOR.surface,
       font: { family: "inherit", color: COLOR.text },
@@ -524,8 +657,20 @@ export default function ThreeProfileChart({
         groupclick: "toggleitem",
         tracegroupgap: 12,
       },
-      shapes: [...zone, ...shapes, ...limitShapes] as Plotly.Shape[],
-      annotations: [...zoneNote, ...limitNotes] as Plotly.Annotations[],
+      shapes: [...zone, ...shapes, ...limitShapes, ...mechShapes] as Plotly.Shape[],
+      annotations: [...zoneNote, ...limitNotes, ...mechNotes] as Plotly.Annotations[],
+      ...(x2Title
+        ? {
+            xaxis2: {
+              ...axisBase,
+              overlaying: "x",
+              side: "top",
+              zeroline: false,
+              showgrid: false,
+              title: { text: x2Title, font: { color: COLOR.textMuted, size: 12 } },
+            },
+          }
+        : {}),
       xaxis: {
         ...axisBase,
         title: { text: xTitle, font: { color: COLOR.textMuted, size: 12 } },
@@ -556,14 +701,33 @@ export default function ThreeProfileChart({
       xTitle: `← lower (−)   Difference Δ (${diffUnit})   higher (+) →`,
     },
   ];
-  const panels = allPanels;
+  const mech = profile.mechanics;
+  const mu = mech?.units;
+  const st = mech?.stress;
+  const mechPanels: { key: PanelKey; title: string; data: Plotly.Data[]; xTitle: string }[] = [
+    { key: "survey", title: "Inclination & dog-leg severity (WellPlan survey)", data: traces.survey, xTitle: "Inclination (deg)" },
+    {
+      key: "buckling",
+      title: "Buckling margin, WellPlan (< 0 = buckled)",
+      data: traces.buckling,
+      xTitle: `← buckled   Buckling margin (${mu?.force})   safe →`,
+    },
+    {
+      key: "bending",
+      title: `Bending moment along the string${st?.bit_depth != null ? ` (bit at ${st.bit_depth.toLocaleString("en-US", { maximumFractionDigits: 0 })} ${du})` : ""}`,
+      data: traces.bending,
+      xTitle: `Bending moment (${mu?.moment})`,
+    },
+  ];
+  const hasMech = !!mech?.available && mechPanels.some((p) => p.data.length);
+  const panels = hasMech && showMech ? [...allPanels, ...mechPanels.filter((p) => p.data.length)] : allPanels;
   // layouts are rebuilt only when inputs change (Plotly.react is cheap when equal)
   const layouts = useMemo(
     () => Object.fromEntries(panels.map((p) => [p.key, makeLayout(p.key, p.xTitle)])) as Record<
       PanelKey,
       Partial<Plotly.Layout>
     >,
-    [narrow, intervals, yRange, fullRange, panelY, syncDepth, zoomRev, traces, options, du, hkUnit, tqUnit, target, forecast, fcZoom, fcWindow],
+    [narrow, intervals, yRange, fullRange, panelY, syncDepth, zoomRev, traces, options, du, hkUnit, tqUnit, target, forecast, fcZoom, fcWindow, showMech, profile.mechanics],
   );
 
   const onHover = (e: Plotly.PlotHoverEvent) => {
@@ -576,7 +740,7 @@ export default function ThreeProfileChart({
   const resetZoom = () => {
     setFcZoom(false);
     setYRange(null);
-    setPanelY({ hookload: null, torque: null, diff: null });
+    setPanelY(NO_RANGES);
     setZoomRev((x) => x + 1);
   };
 
@@ -615,8 +779,13 @@ export default function ThreeProfileChart({
       key: k,
       v: k === "ml_minus_wp" ? interpAt(t[k].depth, t[k].abs, hoverDepth) : nearest(t[k].depth, t[k].abs, hoverDepth, tol),
     }));
-    return { rows, diffs };
-  }, [hoverDepth, profile, options.ops, target, du]);
+    const sv = profile.mechanics?.survey;
+    const survey =
+      showMech && sv && sv.depth.length
+        ? { inc: interpNull(sv.depth, sv.inc, hoverDepth), dls: interpNull(sv.depth, sv.dls, hoverDepth) }
+        : null;
+    return { rows, diffs, survey };
+  }, [hoverDepth, profile, options.ops, target, du, showMech]);
 
   const f = (v: number | null) => (v === null ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: 1 }));
   const zoomed = yRange !== null || Object.values(panelY).some((r) => r !== null);
@@ -630,11 +799,17 @@ export default function ThreeProfileChart({
             checked={syncDepth}
             onChange={(e) => {
               setSyncDepth(e.target.checked);
-              setPanelY({ hookload: null, torque: null, diff: null });
+              setPanelY(NO_RANGES);
             }}
           />
           Same depth in all panels when zooming
         </label>
+        {hasMech && (
+          <label className="check" title="Inclination / dog-leg, buckling margin and bending moment from the WellPlan file">
+            <input type="checkbox" checked={showMech} onChange={(e) => setShowMech(e.target.checked)} />
+            String mechanics panels
+          </label>
+        )}
         <span className="muted small">
           Zoom: drag a box on a chart · pan: hand icon in the chart toolbar · double click: full view
         </span>
@@ -644,7 +819,7 @@ export default function ThreeProfileChart({
             className="btn small"
             onClick={() => {
               setYRange(fcWindow);
-              setPanelY({ hookload: null, torque: null, diff: null });
+              setPanelY(NO_RANGES);
               setFcZoom(true);
               setZoomRev((x) => x + 1);
             }}
@@ -698,6 +873,11 @@ export default function ThreeProfileChart({
               ))}
               {target.unit}
             </span>
+            {readout.survey && (
+              <span>
+                Inc {f(readout.survey.inc)}° · DLS {f(readout.survey.dls)} {profile.mechanics!.units.dls}
+              </span>
+            )}
           </>
         ) : (
           <span className="muted">

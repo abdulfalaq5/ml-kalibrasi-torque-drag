@@ -138,6 +138,50 @@ class Survey(Base):
     dls_deg_30m: Mapped[float | None] = mapped_column(Float)
 
 
+class Buckling(Base):
+    """'Rotary/Slide Drill Buckling Outputs' WellPlan per kedalaman bit (tampilan saja, bukan
+    fitur ML). Nilai SI; satuan asli file di well.meta["mechanics_units"]."""
+
+    __tablename__ = "buckling"
+    __table_args__ = (Index("ix_buckling_well_md", "well_id", "md_m"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    well_id: Mapped[int] = mapped_column(ForeignKey("wells.id", ondelete="CASCADE"))
+    file_id: Mapped[int | None] = mapped_column(ForeignKey("uploaded_files.id", ondelete="CASCADE"))
+    mode: Mapped[str] = mapped_column(String(16))  # rotary | slide
+    md_m: Mapped[float] = mapped_column(Float)
+    buckled: Mapped[bool | None] = mapped_column(Boolean)
+    sin_margin_kn: Mapped[float | None] = mapped_column(Float)
+    hel_margin_kn: Mapped[float | None] = mapped_column(Float)
+    point_from_bit_m: Mapped[float | None] = mapped_column(Float)
+    hookload_kn: Mapped[float | None] = mapped_column(Float)
+    torque_knm: Mapped[float | None] = mapped_column(Float)
+
+
+class StringStress(Base):
+    """'Backreaming Stress Outputs' WellPlan: tegangan sepanjang string pada satu kedalaman bit.
+    bending_moment_knm dihitung dari bending stress + OD/ID komponen BHA (services/mechanics.py)."""
+
+    __tablename__ = "string_stress"
+    __table_args__ = (Index("ix_string_stress_well_md", "well_id", "md_m"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    well_id: Mapped[int] = mapped_column(ForeignKey("wells.id", ondelete="CASCADE"))
+    file_id: Mapped[int | None] = mapped_column(ForeignKey("uploaded_files.id", ondelete="CASCADE"))
+    component: Mapped[str] = mapped_column(String(128))
+    md_m: Mapped[float] = mapped_column(Float)
+    dist_from_bit_m: Mapped[float | None] = mapped_column(Float)
+    axial_mpa: Mapped[float | None] = mapped_column(Float)
+    bending_mpa: Mapped[float | None] = mapped_column(Float)
+    torsional_mpa: Mapped[float | None] = mapped_column(Float)
+    von_mises_mpa: Mapped[float | None] = mapped_column(Float)
+    pct_torsional_yield: Mapped[float | None] = mapped_column(Float)
+    pct_tensile_yield: Mapped[float | None] = mapped_column(Float)
+    od_in: Mapped[float | None] = mapped_column(Float)
+    id_in: Mapped[float | None] = mapped_column(Float)
+    bending_moment_knm: Mapped[float | None] = mapped_column(Float)
+
+
 class PlanResult(Base):
     __tablename__ = "plan_results"
     __table_args__ = (Index("ix_plan_well_op", "well_id", "operation"),)

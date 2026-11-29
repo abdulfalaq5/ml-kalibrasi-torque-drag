@@ -10,6 +10,8 @@ Sheet (urutan dan letak sel mengikuti template):
                                   TRIPPING DATA AG2..; tambahan: ML PREDICTION AK2..
   Torque Analysis Off Btm         grafik A1:K46; MODELLED TORQUE L3.., Actual Torque R3..;
   Torque Analysis On Bottom       tambahan: ML PREDICTION U3..
+  String Mechanics                tambahan (K-57): survey (inklinasi, DLS), buckling rotary/slide,
+                                  bending moment + stress sepanjang string; WellPlan apa adanya
 
 Perbedaan yang disengaja dari template (lihat docs/keputusan.md K-42):
   - warna kurva model mengikuti satu warna per OHFF (permintaan client #5), aktual = titik;
@@ -32,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import ActualReading, MLModel, Well
 from app.services import units
-from app.services.export import COLORS, MARKER_EDGE, ohff_color
+from app.services.export import COLORS, MARKER_EDGE, MECH_COLORS, ohff_color
 from app.services.operations import (
     BASELINE_FF,
     HOOKLOAD_OPS,
@@ -198,6 +200,8 @@ def build_output_workbook(
         (TORQUE_ON, "Torque Analysis On Bottom", "RT Torque ON Bottom Max"),
     ):
         _torque(wb, f, well, ops[op], op, name, act_label, du_cap, tq_lab, tq, head_title, forecast)
+    if (prof.get("mechanics") or {}).get("available"):
+        _mechanics(wb, f, prof["mechanics"], du_cap, head_title)
     wb.close()
     return buf.getvalue()
 
@@ -1014,3 +1018,162 @@ def _torque(wb, f, well, o, op, sheet, act_label, du_cap, tq_lab, tq, head_title
     ws.insert_chart("A1", ch, {"x_scale": 3.0, "y_scale": 5.9})
     ws.print_area("A1:K88")
     ws.fit_to_pages(1, 1)
+
+
+# ---------------------------------------------------------------- String Mechanics (K-57)
+
+
+def _block(ws, f, r0, c0, title, cols):
+    """Tabel (judul grup, header, satuan, data) mulai (r0, c0). cols: [(header, unit, values)]."""
+    ws.merge_range(r0, c0, r0, c0 + len(cols) - 1, title, f.group)
+    n = 0
+    for j, (h, u, vals) in enumerate(cols):
+        ws.write(r0 + 1, c0 + j, h, f.ghead)
+        ws.write(r0 + 2, c0 + j, u, f.gunit)
+        for i, v in enumerate(vals):
+            if isinstance(v, bool):
+                v = "YES" if v else "NO"
+            _write(ws, r0 + 3 + i, c0 + j, v, f.n0 if j == 0 else f.n2)
+        n = max(n, len(vals))
+    return n
+
+
+def _mseries(ch, name, r0, cx, cy, n, label_col, color, dash="solid"):
+    if n < 1:
+        return
+    ser = {
+        "name": [name, r0 + 1, label_col],
+        "categories": [name, r0 + 3, cx, r0 + 2 + n, cx],
+        "values": [name, r0 + 3, cy, r0 + 2 + n, cy],
+    }
+    ser |= {"line": {"color": color, "width": 2, "dash_type": dash}, "marker": {"type": "none"}}
+    ch.add_series(ser)
+
+
+def _mchart(wb, title, x_title, du_cap, series):
+    """Grafik kedalaman (sumbu Y terbalik) dengan seri [(cx, n, color, dash)] dari satu tabel."""
+    ch = wb.add_chart({"type": "scatter", "subtype": "straight"})
+    for args in series:
+        _mseries(ch, *args)
+    _depth_chart(ch, title, x_title, f"Measured Depth ({du_cap})")
+    ch.set_title({"name": title, "name_font": {"size": 12, "bold": True}})
+    return ch
+
+
+def _mechanics(wb, f, m, du_cap, head_title):
+    ws = wb.add_worksheet("String Mechanics")
+    u = m["units"]
+    ws.set_column("A:A", 2)
+    ws.set_column("B:Z", 12)
+    ws.write(0, 1, f"{head_title}  STRING MECHANICS (WellPlan output as modelled)", f.title)
+    ws.write(1, 1, m["note"], f.sub)
+    name = ws.get_name()
+    r0 = 40  # tabel di bawah grafik
+    charts = []
+
+    sv = m["survey"]
+    c0 = 1
+    if sv["depth"]:
+        n = _block(
+            ws,
+            f,
+            r0,
+            c0,
+            "SURVEY",
+            [
+                ("Measured Depth", du_cap, sv["depth"]),
+                ("Inclination", "deg", sv["inc"]),
+                ("Dog-Leg Severity", u["dls"], sv["dls"]),
+            ],
+        )
+        charts.append(
+            _mchart(
+                wb,
+                "Inclination",
+                "Inclination (deg)",
+                du_cap,
+                [(name, r0, c0 + 1, c0, n, c0 + 1, MECH_COLORS["inc"])],
+            )
+        )
+        charts.append(
+            _mchart(
+                wb,
+                "Dog-leg severity",
+                f"DLS ({u['dls']})",
+                du_cap,
+                [(name, r0, c0 + 2, c0, n, c0 + 2, MECH_COLORS["dls"])],
+            )
+        )
+        c0 += 4
+
+    bk = m["buckling"]
+    if bk:
+        ser = []
+        for mode, b in bk.items():
+            label = mode.title()
+            n = _block(
+                ws,
+                f,
+                r0,
+                c0,
+                f"{label.upper()} DRILL BUCKLING",
+                [
+                    ("Measured Depth", du_cap, b["depth"]),
+                    (f"{label} Sinusoidal Margin", u["force"], b["sin_margin"]),
+                    (f"{label} Helical Margin", u["force"], b["hel_margin"]),
+                    ("Buckling (Yes/No)", "", b["buckled"]),
+                ],
+            )
+            col = MECH_COLORS[mode]
+            ser.append((name, r0, c0 + 1, c0, n, c0 + 1, col))
+            ser.append((name, r0, c0 + 2, c0, n, c0 + 2, col, "dash"))
+            c0 += 5
+        charts.append(
+            _mchart(wb, "Buckling margin (< 0 = buckled)", f"Margin ({u['force']})", du_cap, ser)
+        )
+
+    st = m["stress"]
+    if st:
+        n = _block(
+            ws,
+            f,
+            r0,
+            c0,
+            f"STRING STRESS @ bit depth {st['bit_depth'] or '-'} {du_cap}",
+            [
+                ("Measured Depth", du_cap, st["depth"]),
+                ("Bending Moment (calc.)", u["moment"], st["bending_moment"]),
+                ("Bending Stress", u["stress"], st["bending_stress"]),
+                ("Effective Axial Stress", u["stress"], st["axial_stress"]),
+                ("Torsional Stress", u["stress"], st["torsional_stress"]),
+                ("Von Mises Stress", u["stress"], st["von_mises"]),
+                ("% of Tensile Yield", "%", st["pct_tensile_yield"]),
+                ("Component", "", st["component"]),
+            ],
+        )
+        charts.append(
+            _mchart(
+                wb,
+                "Bending moment along string",
+                f"Bending moment ({u['moment']})",
+                du_cap,
+                [(name, r0, c0 + 1, c0, n, c0 + 1, MECH_COLORS["moment"])],
+            )
+        )
+        charts.append(
+            _mchart(
+                wb,
+                "Stress along string",
+                f"Stress ({u['stress']})",
+                du_cap,
+                [
+                    (name, r0, c0 + 2, c0, n, c0 + 2, MECH_COLORS["moment"]),
+                    (name, r0, c0 + 5, c0, n, c0 + 5, MECH_COLORS["stress"], "dash"),
+                ],
+            )
+        )
+    for k, ch in enumerate(charts):
+        ch.set_size({"width": 400, "height": 700})
+        ch.set_legend({"position": "bottom", "font": {"size": 10}})
+        ws.insert_chart(3, 1 + k * 5, ch)
+    ws.freeze_panes(3, 0)

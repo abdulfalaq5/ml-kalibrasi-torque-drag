@@ -6,7 +6,11 @@ Tripping Load Analysis : Bit Depth + "CSG 0.3 OPH 0.3 Trip IN/Out" + "Rotate Off
                      (baris satuan "1000 lbf").
 Off Bottom Torque analysis : Bit Depth + "CSG x OPH x" (1000 ft.lbf).
 Rotary Drill Buckling Outputs : Surface Torque per kedalaman bit saat rotary drilling
-                     = rencana torque on bottom, hanya untuk Base FF set.
+                     = rencana torque on bottom, hanya untuk Base FF set; juga indikator
+                     buckling (Yes/No, margin sinusoidal/helical) -> panel String mechanics.
+Slide Drill Buckling Outputs  : indikator buckling saat sliding (hanya tampilan).
+Backreaming Stress Outputs    : tegangan sepanjang string pada satu kedalaman bit
+                     ("...SingleDepth@####ft"): axial, bending, torsional, Von Mises (psi).
 Survey Outputs     : Measured Depth, Inclination, Azimuth, Dog-Leg Severity.
 Drilling Data      : data aktual harian (klbf, torsi kft-lbf, TANPA satuan di header).
 Tripping  Data     : data aktual trip (blok Trip #1..#3: depth, slack off, pick up).
@@ -16,9 +20,11 @@ import re
 
 from app.parsers import column_map as cm
 from app.parsers.common import (
+    BucklingRow,
     ParsedWorkbook,
     Row,
     SheetInfo,
+    StressRow,
     SurveyRow,
     cell,
     first_number,
@@ -49,6 +55,13 @@ def parse_wellplan(wb, pw: ParsedWorkbook) -> None:
         elif re.match(cm.WP_ROTARY, n):
             role = "rotary_drill"
             _parse_rotary(rows, pw, ws.title)
+            _parse_buckling(rows, pw, ws.title, "rotary")
+        elif re.match(cm.WP_SLIDE, n):
+            role = "slide_drill"
+            _parse_buckling(rows, pw, ws.title, "slide")
+        elif re.match(cm.WP_STRESS, n):
+            role = "string_stress"
+            _parse_stress(rows, pw, ws.title)
         elif re.match(cm.WP_SURVEY, n):
             role = "survey"
             _parse_survey(rows, pw, ws.title)
@@ -131,6 +144,7 @@ def _parse_bha(rows, pw) -> None:
     cj = {
         k: _header_index(h, k) for k in ("component name", "length", "od", "max od", "lin weight")
     }
+    cj["id"] = next((j for j, c in enumerate(h) if norm(c) == "id"), None)
     comps = []
     for r in rows[i + 2 :]:
         name = cell(r, cj["component name"]) if cj["component name"] is not None else None
@@ -144,6 +158,7 @@ def _parse_bha(rows, pw) -> None:
             {
                 "name": str(name).strip(),
                 "length_ft": length,
+                "id_in": to_float(cell(r, cj["id"])) if cj["id"] is not None else None,
                 "od_in": od,
                 "max_od_in": max_od,
                 "lin_weight_ppf": lw,
@@ -331,6 +346,128 @@ def _collect(rows, dcol, du, cols, target, sheet) -> None:
             v = to_float(cell(r, j))
             if v is not None:
                 target.append(Row(op, d, du, v, unit, sheet, ff))
+
+
+# ---------------------------------------------------------------- String mechanics (tampilan)
+
+
+def _yes_no(v) -> bool | None:
+    t = norm(v)
+    return True if t in ("yes", "y", "true") else False if t in ("no", "n", "false") else None
+
+
+def _parse_buckling(rows, pw, sheet, mode: str) -> None:
+    i = next(
+        (k for k, r in enumerate(rows[:40]) if any(norm(c) == "measured depth" for c in r)), None
+    )
+    if i is None:
+        return
+    head, unitrow = rows[i], rows[i + 1] if i + 1 < len(rows) else ()
+    col = {}
+    for j, c in enumerate(head):
+        h = norm(c)
+        for key, pref in (
+            ("md", "measured depth"),
+            ("buckled", "buckling (yes"),
+            ("sin", "sinusoidal buckling"),
+            ("hel", "helical buckling"),
+            ("point", "buckling point"),
+            ("hookload", "hookload"),
+            ("torque", "surface torque"),
+        ):
+            if key not in col and h.startswith(pref):
+                col[key] = j
+    if "md" not in col or not ({"sin", "hel", "buckled"} & col.keys()):
+        pw.warn("Buckling columns not recognised", sheet)
+        return
+    defaults = {"md": "ft", "sin": "klbf", "hel": "klbf", "point": "ft", "hookload": "klbf"}
+    defaults["torque"] = "kft-lbf"
+    bu = {k: unit_in(cell(unitrow, j)) or defaults.get(k, "") for k, j in col.items()}
+    if pw.buckling_units and pw.buckling_units != bu:
+        pw.warn("Units differ between the rotary and slide buckling sheets", sheet)
+    pw.buckling_units = bu
+
+    def get(r, k):
+        return to_float(cell(r, col[k])) if k in col else None
+
+    for r in rows[i + 2 :]:
+        md = get(r, "md")
+        if md is None:
+            continue
+        pw.buckling.append(
+            BucklingRow(
+                mode,
+                md,
+                _yes_no(cell(r, col["buckled"])) if "buckled" in col else None,
+                get(r, "sin"),
+                get(r, "hel"),
+                get(r, "point"),
+                get(r, "hookload"),
+                get(r, "torque"),
+            )
+        )
+
+
+def _parse_stress(rows, pw, sheet) -> None:
+    i = next(
+        (k for k, r in enumerate(rows[:40]) if any(norm(c) == "component name" for c in r)), None
+    )
+    if i is None:
+        pw.warn("Backreaming stress table (Component Name) not found", sheet)
+        return
+    for r in rows[:i]:  # judul kasus, mis. "8.5D BackReamOverpullDTOR_SingleDepth@9500ft"
+        for c in r:
+            m = re.search(r"@\s*([\d.,]+)\s*(ft|m)\b", str(c or ""), re.I)
+            if m:
+                pw.meta["stress_case"] = str(c).strip()
+                pw.meta["stress_bit_depth"] = to_float(m.group(1))
+                pw.meta["stress_bit_depth_unit"] = m.group(2).lower()
+    head, unitrow = rows[i], rows[i + 1] if i + 1 < len(rows) else ()
+    col = {}
+    for j, c in enumerate(head):
+        h = norm(c)
+        for key, pref in (
+            ("component", "component name"),
+            ("md", "measured depth"),
+            ("dist", "distance from bit"),
+            ("axial", "effective axial stress"),
+            ("bending", "bending stress"),
+            ("torsional", "torsional stress"),
+            ("pct_tor", "% of torsional yield"),
+            ("vm", "von mises"),
+            ("pct_ten", "% of tensile yield"),
+        ):
+            if key not in col and h.startswith(pref):
+                col[key] = j
+    if "md" not in col or "bending" not in col:
+        pw.warn("Backreaming stress columns (Measured Depth / Bending Stress) incomplete", sheet)
+        return
+    defaults = {"md": "ft", "dist": "ft", "axial": "psi", "bending": "psi"}
+    defaults |= {"torsional": "psi", "vm": "psi"}
+    pw.stress_units = {
+        k: unit_in(cell(unitrow, col[k])) or v for k, v in defaults.items() if k in col
+    }
+
+    def get(r, k):
+        return to_float(cell(r, col[k])) if k in col else None
+
+    for r in rows[i + 2 :]:
+        md = get(r, "md")
+        if md is None:
+            continue
+        pw.stress.append(
+            StressRow(
+                str(cell(r, col["component"]) or "").strip() if "component" in col else "",
+                md,
+                get(r, "dist"),
+                get(r, "axial"),
+                get(r, "bending"),
+                get(r, "torsional"),
+                get(r, "pct_tor"),
+                get(r, "vm"),
+                get(r, "pct_ten"),
+            )
+        )
 
 
 # ---------------------------------------------------------------- Survey

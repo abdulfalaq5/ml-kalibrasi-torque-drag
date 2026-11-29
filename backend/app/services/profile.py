@@ -19,6 +19,7 @@ from app.services import dataset as dsm
 from app.services import units
 from app.services.calibration import has_calibration, offsets_si
 from app.services.limits import applicable_limits, first_crossing, margin
+from app.services.mechanics import mechanics_profile
 from app.services.metrics import TOLERANCE_LABEL, all_metrics, tolerance_si, within_frac
 from app.services.operations import (
     BASELINE_FF,
@@ -291,4 +292,5 @@ def well_profile(
         "warnings": warnings,
         "sign_convention": "Difference = A - B. Right (+) = A is higher, left (-) = A is lower.",
         "operations": ops_out,
+        "mechanics": mechanics_profile(db, well, unit_system),
     }

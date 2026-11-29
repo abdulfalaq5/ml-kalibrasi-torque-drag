@@ -188,7 +188,8 @@ def test_full_pipeline(auth_client, db, inbox, tmp_dir):
         "Torque Analysis Off Btm",
         "Torque Analysis On Bottom",
     ]
-    assert len(wb.sheetnames) == 4  # sheet ROT/SO/PU MW tidak diekspor (K-51)
+    # sheet ROT/SO/PU MW tidak diekspor (K-51); String Mechanics hanya bila ada data (K-57)
+    assert wb.sheetnames[4:] in ([], ["String Mechanics"])
     sm = wb["Summary Outputs"]
     assert sm["C3"].value == "ML PREDICTION ANALYSIS SUMMARY REPORT"
     assert [sm.cell(16, c).value for c in (2, 3, 6, 9, 15)] == [

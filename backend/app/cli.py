@@ -3,6 +3,7 @@
 docker compose exec app python -m app.cli set-admin-password
 docker compose exec app python -m app.cli refresh-meta   # baca ulang Calibrate DD, BHA, wellbore dari file
 docker compose exec app python -m app.cli recompute-quality
+docker compose exec app python -m app.cli refresh-mechanics  # isi buckling/stress sumur lama (K-57)
 """
 
 import argparse
@@ -80,6 +81,35 @@ def refresh_meta() -> int:
                 changed += 1
         db.commit()
     print(f"Wells checked: {n}, metadata updated: {changed}")
+    return 0
+
+
+def refresh_mechanics() -> int:
+    """Baca ulang buckling + string stress (+ ID BHA) dari file terakhir setiap sumur (K-57)."""
+    from pathlib import Path
+
+    from app.db.models import Well
+    from app.parsers.workbook import parse_workbook
+    from app.services.importer import OK_STATUSES
+    from app.services.mechanics import save_mechanics
+
+    n = filled = 0
+    with SessionLocal() as db:
+        for w in db.scalars(select(Well)):
+            files = sorted(
+                (f for f in w.files if f.status in OK_STATUSES), key=lambda f: f.version or 0
+            )
+            if not files or not Path(files[-1].path).exists():
+                continue
+            f = files[-1]
+            pw = parse_workbook(Path(f.path), f.filename, f.rel_path)
+            if "bha" in pw.meta:
+                w.meta = {**(w.meta or {}), "bha": pw.meta["bha"]}
+            save_mechanics(db, w, f, pw)
+            n += 1
+            filled += bool(pw.buckling or pw.stress)
+        db.commit()
+    print(f"Wells checked: {n}, with buckling/stress data: {filled}")
     return 0
 
 
@@ -164,6 +194,9 @@ def main() -> int:
             name, help="Re-read DD Calibrate offsets, BHA and wellbore of imported files"
         )
     sub.add_parser("recompute-quality", help="Recompute the data quality of every well")
+    sub.add_parser(
+        "refresh-mechanics", help="Re-read buckling and string stress of imported WellPlan files"
+    )
     pb = sub.add_parser("backfill-band", help="Add the P10–P90 band coverage to an existing model")
     pb.add_argument("--model-id", type=int, help="Default: the active model")
     pu = sub.add_parser("set-user", help="Create or update an account with a role (admin/guest)")
@@ -187,6 +220,8 @@ def main() -> int:
         return recompute_tol(args.model_id)
     if args.cmd == "recompute-quality":
         return recompute_quality()
+    if args.cmd == "refresh-mechanics":
+        return refresh_mechanics()
     return 1
 
 

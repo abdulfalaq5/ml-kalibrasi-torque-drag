@@ -280,6 +280,36 @@ export type OpProfile = {
   metrics: { wellplan: Metric | null; ml: Metric | null } | null;
   tolerance: string;
 };
+type Num = number | null;
+export type BucklingSeries = {
+  depth: number[];
+  sin_margin: Num[];
+  hel_margin: Num[];
+  buckled: (boolean | null)[];
+  point_from_bit: Num[];
+  first_buckled: number | null;
+};
+/** String mechanics (K-57): WellPlan survey, buckling and stress along the string, as modelled. */
+export type Mechanics = {
+  available: boolean;
+  units: { depth: string; force: string; moment: string; stress: string; dls: string };
+  survey: { depth: number[]; inc: Num[]; dls: Num[] };
+  buckling: Partial<Record<"rotary" | "slide", BucklingSeries>>;
+  stress: {
+    case: string | null;
+    bit_depth: number | null;
+    depth: number[];
+    component: string[];
+    bending_moment: Num[];
+    bending_stress: Num[];
+    axial_stress: Num[];
+    torsional_stress: Num[];
+    von_mises: Num[];
+    pct_tensile_yield: Num[];
+    moment_missing: number;
+  } | null;
+  note: string;
+};
 export type Profile = {
   well: { id: number; name: string; section_in: number | null; well_type: string | null; purpose: Purpose };
   calibration: { available: boolean; mode: "calibrated" | "raw" };
@@ -292,6 +322,7 @@ export type Profile = {
   warnings: string[];
   sign_convention: string;
   operations: Record<string, OpProfile>;
+  mechanics?: Mechanics;
 };
 
 export const OPS = [

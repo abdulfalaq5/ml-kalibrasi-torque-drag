@@ -28,7 +28,12 @@ from reportlab.platypus import (  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.db.models import Dataset, MLModel, Well  # noqa: E402
-from app.services.export import ohff_color, op_with_unit, report_value  # noqa: E402
+from app.services.export import (  # noqa: E402
+    MECH_COLORS,
+    ohff_color,
+    op_with_unit,
+    report_value,
+)
 from app.services.operations import OP_LABELS, OPERATIONS, SERIES_PREFIX  # noqa: E402
 from app.services.profile import well_profile  # noqa: E402
 
@@ -232,6 +237,68 @@ def _profile_charts(prof: dict, target: str) -> io.BytesIO:
     return _fig_png(fig)
 
 
+def _mechanics_charts(m: dict, du: str) -> io.BytesIO:
+    """String mechanics (K-57): inklinasi + DLS, buckling margin, bending moment sepanjang string."""
+    u = m["units"]
+    fig, axes = plt.subplots(1, 4, figsize=(11, 8.5), sharey=True)
+    a_inc, a_dls, a_bk, a_bm = axes
+    sv = m["survey"]
+    if sv["depth"]:
+        a_inc.plot(sv["inc"], sv["depth"], "-", color=MECH_COLORS["inc"], lw=1.6)
+        dls = [(d, v) for d, v in zip(sv["depth"], sv["dls"], strict=True) if v is not None]
+        if dls:
+            a_dls.plot(
+                [v for _, v in dls], [d for d, _ in dls], "-", color=MECH_COLORS["dls"], lw=1.3
+            )
+    a_inc.set_title("Inclination", fontsize=9)
+    a_inc.set_xlabel("Inclination (deg)", fontsize=7.5)
+    a_dls.set_title("Dog-leg severity", fontsize=9)
+    a_dls.set_xlabel(f"DLS ({u['dls']})", fontsize=7.5)
+    for mode, b in (m["buckling"] or {}).items():
+        col = MECH_COLORS[mode]
+        a_bk.plot(b["sin_margin"], b["depth"], "-", color=col, lw=1.4, label=f"{mode} sinusoidal")
+        a_bk.plot(b["hel_margin"], b["depth"], "--", color=col, lw=1.1, label=f"{mode} helical")
+        yes = [d for d, y in zip(b["depth"], b["buckled"], strict=True) if y]
+        if yes:
+            a_bk.plot(
+                [0] * len(yes),
+                yes,
+                "x",
+                color=MECH_COLORS["buckled"],
+                ms=5,
+                label=f"{mode} buckled",
+            )
+    a_bk.axvline(0, color="black", lw=1.2)
+    a_bk.set_title("Buckling margin (< 0 = buckled)", fontsize=9)
+    a_bk.set_xlabel(f"Margin ({u['force']})", fontsize=7.5)
+    if m["buckling"]:
+        a_bk.legend(fontsize=6, frameon=False, loc="best")
+    st = m["stress"]
+    if st:
+        pts = [
+            (d, v) for d, v in zip(st["depth"], st["bending_moment"], strict=True) if v is not None
+        ]
+        if pts:
+            a_bm.plot(
+                [v for _, v in pts], [d for d, _ in pts], "-", color=MECH_COLORS["moment"], lw=1.4
+            )
+        if st["bit_depth"] is not None:
+            a_bm.axhline(st["bit_depth"], color=MECH_COLORS["stress"], lw=0.8, ls=":")
+    a_bm.set_title(
+        "Bending moment"
+        + (f" @ bit {st['bit_depth']:,.0f} {du}" if st and st["bit_depth"] else ""),
+        fontsize=9,
+    )
+    a_bm.set_xlabel(f"Bending moment ({u['moment']})", fontsize=7.5)
+    for ax in axes:
+        ax.grid(color="#e7e6e2", lw=0.6)
+        ax.tick_params(labelsize=7)
+    a_inc.set_ylabel(f"Measured depth ({du})", fontsize=8)
+    a_inc.invert_yaxis()
+    fig.subplots_adjust(wspace=0.08)
+    return _fig_png(fig)
+
+
 def well_pdf(
     db: Session,
     well: Well,
@@ -376,6 +443,54 @@ def well_pdf(
         Image(_profile_charts(prof, target), width=18.2 * cm, height=19.8 * cm),
         Paragraph(prof["sign_convention"], st["small"]),
     ]
+    mech = prof.get("mechanics") or {}
+    if mech.get("available"):
+        els += [
+            PageBreak(),
+            Paragraph("String mechanics: survey, buckling, bending moment", st["h2"]),
+            Image(_mechanics_charts(mech, prof["depth_unit"]), width=18.2 * cm, height=14 * cm),
+            Paragraph(mech["note"], st["small"]),
+        ]
+        sm = mech.get("stress")
+        if sm and sm["depth"]:
+            peak = max(
+                (i for i, v in enumerate(sm["bending_moment"]) if v is not None),
+                key=lambda i: sm["bending_moment"][i],
+                default=None,
+            )
+            u = mech["units"]
+            rows = [["Item", "Value"]]
+            if sm.get("case"):
+                rows.append(["WellPlan case", sm["case"]])
+            if peak is not None:
+                rows.append(
+                    [
+                        "Max bending moment",
+                        f"{_n(sm['bending_moment'][peak], 0)} {u['moment']} at "
+                        f"{_n(sm['depth'][peak], 0)} {prof['depth_unit']} ({sm['component'][peak]})",
+                    ]
+                )
+            vm = [v for v in sm["von_mises"] if v is not None]
+            if vm:
+                rows.append(["Max Von Mises stress", f"{_n(max(vm), 0)} {u['stress']}"])
+            ty = [v for v in sm["pct_tensile_yield"] if v is not None]
+            if ty:
+                rows.append(["Max % of tensile yield", f"{_n(max(ty), 1)}%"])
+            for mode, b in (mech.get("buckling") or {}).items():
+                fb = b.get("first_buckled")
+                rows.append(
+                    [
+                        f"{mode.title()} drilling buckling",
+                        "none" if fb is None else f"from {_n(fb, 0)} {prof['depth_unit']}",
+                    ]
+                )
+            els.append(
+                _table(
+                    [[Paragraph(str(c), st["small"]) for c in r] for r in rows],
+                    st,
+                    [5 * cm, 12.6 * cm],
+                )
+            )
     doc.build(els)
     return buf.getvalue()
 

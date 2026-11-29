@@ -40,6 +40,35 @@ class SurveyRow:
 
 
 @dataclass
+class BucklingRow:
+    """Satu baris 'Rotary/Slide Drill Buckling Outputs' (per kedalaman bit)."""
+
+    mode: str  # "rotary" | "slide"
+    md: float
+    buckled: bool | None
+    sin_margin: float | None
+    hel_margin: float | None
+    point_from_bit: float | None
+    hookload: float | None
+    torque: float | None
+
+
+@dataclass
+class StressRow:
+    """Satu titik sepanjang string di 'Backreaming Stress Outputs' (satu kedalaman bit)."""
+
+    component: str
+    md: float
+    dist_from_bit: float | None
+    axial: float | None
+    bending: float | None
+    torsional: float | None
+    pct_torsional_yield: float | None
+    von_mises: float | None
+    pct_tensile_yield: float | None
+
+
+@dataclass
 class SheetInfo:
     name: str
     role: str | None  # peran sheet yang dikenali, None = diabaikan
@@ -57,6 +86,10 @@ class ParsedWorkbook:
     meta: dict[str, Any] = field(default_factory=dict)
     survey: list[SurveyRow] = field(default_factory=list)
     survey_units: dict[str, str] = field(default_factory=dict)
+    buckling: list[BucklingRow] = field(default_factory=list)
+    buckling_units: dict[str, str] = field(default_factory=dict)
+    stress: list[StressRow] = field(default_factory=list)
+    stress_units: dict[str, str] = field(default_factory=dict)
     plan: list[Row] = field(default_factory=list)
     actual: list[Row] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)

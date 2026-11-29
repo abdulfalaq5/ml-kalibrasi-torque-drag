@@ -32,6 +32,7 @@ from app.parsers.common import ParsedWorkbook
 from app.parsers.workbook import parse_workbook
 from app.services import units
 from app.services.classify import classify_section, classify_well_type
+from app.services.mechanics import save_mechanics
 
 log = logging.getLogger(__name__)
 
@@ -307,6 +308,7 @@ def _save_data(db: Session, well: Well, uf: UploadedFile, pw: ParsedWorkbook) ->
                 else None,
             )
         )
+    save_mechanics(db, well, uf, pw)  # buckling + string stress (tampilan, K-57)
     # duplicated depth within one series: last value wins (flagged by the quality gate)
     for rows, model in ((pw.plan, PlanResult), (pw.actual, ActualReading)):
         dedup: dict[tuple, object] = {}
@@ -399,6 +401,8 @@ def _summary(pw: ParsedWorkbook) -> dict:
         "kinds": sorted(pw.kinds),
         "meta": {k: v for k, v in pw.meta.items() if k in META_KEYS or k.startswith("section")},
         "survey_points": len(pw.survey),
+        "buckling_points": len(pw.buckling),
+        "stress_points": len(pw.stress),
         "plan_points": len(pw.plan),
         "actual_points": len(pw.actual),
         "sheets": [{"name": s.name, "role": s.role, "rows": s.rows} for s in pw.sheets],

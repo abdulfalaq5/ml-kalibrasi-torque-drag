@@ -19,6 +19,17 @@ export const COLOR = {
   surface: "#fcfcfb",
 };
 
+// String mechanics panels (K-57); same as backend services/export.py MECH_COLORS
+export const MECH_COLOR = {
+  inc: "#1f5fbf",
+  dls: "#b86e00",
+  rotary: "#1f5fbf",
+  slide: "#0e7a4f",
+  buckled: "#e34948",
+  moment: "#a83f1c",
+  stress: "#52514e",
+};
+
 // One fixed colour per OHFF value (ordinal blue ramp, light = low OHFF); Excel/PDF and help. Dashboard: OP_COLOR.
 export const OHFF_COLOR: Record<string, string> = {
   "0.1": "#86b6ef",

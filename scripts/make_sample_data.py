@@ -14,6 +14,7 @@ Struktur keluaran sama dengan folder Training client: <tipe>/<sumur>/<file per s
 """
 
 import argparse
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -331,9 +332,117 @@ def _frac(sec: float) -> str:
     return {17.5: '17-1/2"', 12.25: '12-1/4"', 8.5: '8-1/2"', 6.125: '6-1/8"'}.get(sec, f'{sec}"')
 
 
+def _bha_comps(spec: WellSpec, bottom: float) -> list[tuple]:
+    """(nama, panjang ft, ID in, OD in, max OD in, lin weight lbm/ft), dari bit ke permukaan."""
+    return [
+        (f'{spec.section}" PDC Bit', 1.0, 2.25, 5.75, spec.section, 128.0),
+        ("Motor", 24.0, 5.5, 6.75, spec.section - 0.1, 89.7),
+        ("NMDC", 30.5, 2.75, 6.5, 6.75, 90.1),
+        ("MWD", 37.4, 2.8, 6.5, 6.5, 91.3),
+        ('30 x 5" HWDP', 900.0, 3.0, 5.0, 6.5, 49.3),
+        ('5" 19.50 DP To Surface', max(bottom - 993, 100), 4.276, 4.855, 6.625, 19.5),
+    ]
+
+
+def _write_buckling(wb, title: str, md, top: float, plan: dict, slide: bool) -> None:
+    ws = wb.create_sheet(title)
+    for _ in range(4):
+        ws.append([])
+    ws.append([None, title.replace("Drill", "Drilling")])
+    ws.append([])
+    ws.append([])
+    ws.append(
+        [
+            None,
+            "Measured Depth",
+            "Buckling (Yes/No)",
+            "Sinusoidal Buckling Margin",
+            "Helical Buckling Margin",
+            "Buckling Point from the bit",
+            "Hookload",
+            "Surface Torque",
+        ]
+    )
+    ws.append([None, "ft", None, "1000 lbf", "1000 lbf", "ft", "1000 lbf", "1000 ft.lbf"])
+    deepest = float(md[-1]) or 1.0
+    for i, d in enumerate(md):
+        if d < top:
+            continue
+        # margin mengecil dengan kedalaman; slide (tanpa rotasi) lebih cepat buckling
+        sin = round(70.0 - (85.0 if slide else 40.0) * float(d) / deepest, 3)
+        ws.append(
+            [
+                None,
+                float(d),
+                "YES" if sin < 0 else "NO",
+                sin,
+                round(sin + 20.0, 3),
+                500.0 if sin < 0 else None,
+                round(float(plan["rot"][i]) - (25 if slide else 15), 3),
+                0.0 if slide else round(float(_plan_at(plan, "ton", 0.4)[i]) / 1000, 3),
+            ]
+        )
+
+
+def _write_stress(wb, spec: WellSpec, sv, dls, bottom: float) -> None:
+    """Snapshot sepanjang string di kedalaman bit = bottom; bending stress = E c kappa."""
+    ws = wb.create_sheet("Backreaming Stress Outputs")
+    for _ in range(3):
+        ws.append([])
+    ws.append([None, "BACKREAMING DETAIL STRESS OUTPUTS"])
+    ws.append([None, f"{spec.section:g}D BackReamOverpullDTOR_SingleDepth@{bottom:.0f}ft"])
+    ws.append([])
+    ws.append(
+        [
+            None,
+            "Component Name",
+            "Measured Depth",
+            "Distance From Bit",
+            "Effective Axial Stress",
+            "Bending Stress",
+            "Torsional Stress",
+            "% of Torsional Yield",
+            "Von Mises Stress",
+            "% of Tensile Yield",
+        ]
+    )
+    ws.append([None, None, "ft", "ft", "psi", "psi", "psi", None, "psi", None])
+    start = 0.0
+    for name, ln, i_d, od, _mod, lw in _bha_comps(spec, bottom):
+        step = 10.0 if ln < 100 else 300.0
+        dist = np.arange(start, start + ln, step)
+        for k, x in enumerate(dist):
+            mdv = bottom - float(x)
+            if mdv < 0:
+                break
+            dl = float(np.interp(mdv, sv[:, 0], dls))  # deg/100ft
+            kappa = math.radians(dl) / 1200.0  # rad/in
+            bend = 30e6 * (od / 2) * kappa
+            area = math.pi * (od**2 - i_d**2) / 4
+            axial = (lw * float(x) - 20000.0) / area
+            tors = 4000.0 * (1 - float(x) / max(bottom, 1))
+            vm = math.sqrt((axial + bend) ** 2 + 3 * tors**2)
+            ws.append(
+                [
+                    None,
+                    f"{name}-Stabilizer" if name == "Motor" and k == 1 else name,
+                    round(mdv, 2),
+                    round(float(x), 2),
+                    round(axial, 1),
+                    round(bend, 1),
+                    round(tors, 1),
+                    round(tors / 72000 * 100, 2),
+                    round(vm, 1),
+                    round(vm / 120000 * 100, 2),
+                ]
+            )
+        start += ln
+
+
 def write_wellplan_file(data: dict, path: Path, include_actual: bool = True) -> None:
     """Format B: laporan WellPlan (Summary, Tripping Load Analysis, Off Bottom Torque
-    analysis, Rotary Drill Buckling Outputs, Survey Outputs, Drilling Data, Tripping  Data)."""
+    analysis, Rotary/Slide Drill Buckling Outputs, Backreaming Stress Outputs, Survey Outputs,
+    Drilling Data, Tripping  Data)."""
     spec, sv, dls, plan = data["spec"], data["sv"], data["dls"], data["plan"]
     top, bottom = data["interval"]
     ffs = [0.2, 0.3, 0.4, 0.5]
@@ -405,16 +514,8 @@ def write_wellplan_file(data: dict, path: Path, include_actual: bool = True) -> 
         ]
     )
     ws.append([None, None, None, "ft", "ft", "in", "in", "in", "lbm/ft"])
-    comps = [
-        (f'{spec.section}" PDC Bit', 1.0, 2.25, 5.75, spec.section, 128.0),
-        ("Motor", 24.0, 5.5, 6.75, spec.section - 0.1, 89.7),
-        ("NMDC", 30.5, 2.75, 6.5, 6.75, 90.1),
-        ("MWD", 37.4, 2.8, 6.5, 6.5, 91.3),
-        ('30 x 5" HWDP', 900.0, 3.0, 5.0, 6.5, 49.3),
-        ('5" 19.50 DP To Surface', max(bottom - 993, 100), 4.276, 4.855, 6.625, 19.5),
-    ]
     cum = 0.0
-    for name, ln, i_d, od, mod, lw in comps:
+    for name, ln, i_d, od, mod, lw in _bha_comps(spec, bottom):
         cum += ln
         ws.append([None, name, "G-105", ln, round(cum, 2), i_d, od, mod, lw])
     ws.append([])
@@ -473,39 +574,9 @@ def write_wellplan_file(data: dict, path: Path, include_actual: bool = True) -> 
             + ["YES"]
         )
 
-    ws = wb.create_sheet("Rotary Drill Buckling Outputs")
-    for _ in range(4):
-        ws.append([])
-    ws.append([None, "Rotary Drilling Buckling Outputs"])
-    ws.append([])
-    ws.append([])
-    ws.append(
-        [
-            None,
-            "Measured Depth",
-            "Buckling (Yes/No)",
-            "Sinusoidal Buckling Margin",
-            "Helical Buckling Margin",
-            "Buckling Point from the bit",
-            "Hookload",
-            "Surface Torque",
-        ]
-    )
-    ws.append([None, "ft", None, "1000 lbf", "1000 lbf", "ft", "1000 lbf", "1000 ft.lbf"])
-    for i, d in enumerate(md):
-        if d >= top:
-            ws.append(
-                [
-                    None,
-                    float(d),
-                    "NO",
-                    70.0,
-                    90.0,
-                    500.0,
-                    round(float(plan["rot"][i]) - 15, 3),
-                    round(float(_plan_at(plan, "ton", 0.4)[i]) / 1000, 3),
-                ]
-            )
+    _write_buckling(wb, "Rotary Drill Buckling Outputs", md, top, plan, slide=False)
+    _write_buckling(wb, "Slide Drill Buckling Outputs", md, top, plan, slide=True)
+    _write_stress(wb, spec, sv, dls, bottom)
 
     ws = wb.create_sheet("Survey Outputs")
     for _ in range(4):
