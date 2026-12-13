@@ -1,4 +1,4 @@
-.PHONY: up down logs migrate backup test lint sample sample-docker password dev-api dev-web audit folders inbox-training inbox-sample practice-files migrasi-ekspor migrasi-impor
+.PHONY: up down logs migrate backup test lint sample sample-docker password dev-api dev-web audit folders inbox-training inbox-sample practice-files migrasi-ekspor migrasi-impor image-ekspor image-impor
 
 # Folder impor massal (harus bisa ditulis uid 1000 = user di dalam container)
 folders:
@@ -46,6 +46,14 @@ migrasi-ekspor:
 # Di server baru, setelah seluruh folder proyek (termasuk .env dan migrasi/) dipindah
 migrasi-impor:
 	bash scripts/migrasi_impor.sh
+
+# Server kecil yang gagal build: build di mesin ini -> folder image-docker/ (tanpa data client)
+image-ekspor:
+	bash scripts/image_ekspor.sh
+
+# Di server kecil: muat image tanpa build. Tidak mengubah container/volume; database dicadangkan dulu
+image-impor:
+	bash scripts/image_impor.sh
 
 password:
 	docker compose exec app python -m app.cli set-admin-password

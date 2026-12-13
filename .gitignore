@@ -5,6 +5,7 @@ uploads/
 models/
 backups/
 migrasi/
+image-docker/
 *.xlsm
 *.xlsx
 !backend/tests/fixtures/*.xlsx
